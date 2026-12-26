@@ -91,6 +91,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::group_chat_api_commands::search_group_chat_messages,
         // Extension store commands (global extension persistence)
         super::extension_store_commands::open_extension_store_entry,
+        super::extension_store_commands::write_extension_store_entry,
         super::extension_store_commands::begin_extension_store_commit,
         super::extension_store_commands::append_extension_store_commit_chunk,
         super::extension_store_commands::finish_extension_store_commit,
@@ -327,6 +328,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::agent_session_commands::load_agent_session_profile,
         super::agent_session_commands::save_agent_session_profile,
         super::agent_session_commands::create_agent_session,
+        super::agent_session_commands::fork_agent_session,
         super::agent_session_commands::list_agent_sessions,
         super::agent_session_commands::rename_agent_session,
         super::agent_session_commands::delete_agent_session,

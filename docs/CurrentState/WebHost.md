@@ -92,7 +92,7 @@ PC 侧由两个进程组成，都不替代 Rust 后端：
 | `get_all_backgrounds`、`get_background_folders`、`get_all_background_metadata` | `/api/backgrounds/all`、`/api/backgrounds/folders`、`/api/image-metadata/all` |
 | `get_extensions` | 仍映射 `GET /api/extensions/discover`，把 ST 的 `type` 转回原生 `extension_type`；远程页面现已绕过该命令，扩展发现直接走 PC 原生路由 |
 | `read_frontend_template`、`read_frontend_extension_template` | 读取页面的模板与系统扩展模板 |
-| `open_extension_store_entry`、`read_bytes`；`begin_extension_store_commit`、`append_extension_store_commit_chunk`、`finish_extension_store_commit`、`abort_extension_store_commit` | 读取与 `setJson` 写入 `store` 文档里的 JSON 条目，读取分块与原生相同 |
+| `open_extension_store_entry`、`read_bytes`；`write_extension_store_entry`、`begin_extension_store_commit`、`append_extension_store_commit_chunk`、`finish_extension_store_commit`、`abort_extension_store_commit` | 读取与 `setJson` 写入 `store` 文档里的 JSON 条目，读取分块与原生相同 |
 | `list_agent_profiles` | Rust 生成的默认 Writer 列表 |
 | `list_mcp_servers`、`create_mcp_server` | 列出与新建 `store` 文档里的 MCP 注册，新建的服务器与原生一样处于暂停状态 |
 | `list_skills` | 全新安装的空列表 |
@@ -106,8 +106,8 @@ PC 侧由两个进程组成，都不替代 Rust 后端：
 | `begin_world_info_commit`、`append_world_info_commit_chunk`、`finish_world_info_commit`、`abort_world_info_commit` | 提交的 `{ name, data }` 原样写入 `/api/worldinfo/edit` |
 | `save_theme` | `/api/themes/save` |
 | `save_quick_reply_set` | `/api/quick-replies/save` |
-| `update_character_card_data` | 卡片 DTO 转为 `/api/characters/edit` 的文本表单，随后读取 `/api/characters/get` 返回更新后的 DTO |
-| `merge_character_card_data` | `/api/characters/merge-attributes`，随后读取更新后的 DTO |
+| `update_character_card_data` | 卡片 DTO 转为 `/api/characters/edit` 的文本表单 |
+| `merge_character_card_data` | `/api/characters/merge-attributes` |
 | `generate_chat_completion` | `/api/backends/chat-completions/generate`，非流式 JSON 响应 |
 | `get_chat_completions_status` | `/api/backends/chat-completions/status`，连接与模型列表 |
 | `get_text_completions_status` | `/api/backends/text-completions/status`，响应头 `x-supports-tokenization` 转为结果的 `supports_tokenization` |
@@ -140,7 +140,7 @@ PC 侧由两个进程组成，都不替代 Rust 后端：
 
 **聊天读取**。后端返回的消息记录编码成 JSONL，作为字节资源经 `read_bytes` 读取，分块与原生相同。ST 用空对象 `{}` 表示聊天不存在：`allowNotFound` 为真时返回 `null`，否则以 `{ NotFound }` 拒绝。
 
-**角色**。`get_bootstrap_metadata` 保留后端给出的 `shallow` 标记，浅卡片的 `json_data` 为 `null`。`get_character` 与编辑后的回读得到完整卡片，`json_data` 是 ST 返回的原始卡片文本。ST 读卡失败时仍返回 200 和一个不含 `json_data` 的空壳，Web Host 把它当作错误。完整卡片更新转回 ST 的文本表单，保留 `json_data` 中的其他字段；头像文件与裁剪不在范围内。
+**角色**。`get_bootstrap_metadata` 保留后端给出的 `shallow` 标记。`get_character` 返回 ST 的完整角色，`json_data` 是原始卡片文本。ST 读卡失败时仍返回 200 和一个不含 `json_data` 的空壳，Web Host 把它当作错误。完整卡片更新转回 ST 的文本表单，保留 `json_data` 中的其他字段；头像文件与裁剪不在范围内。
 
 **TT 设置**。读取时合并默认值与 `store` 文档里的设置，新增字段由默认值补上。更新遵循 Rust 更新 DTO 的 `Option` 语义：未提供或为 `null` 的普通字段保留；嵌套段落按字段更新，数组替换。`allow_keys_exposure` 与 `request_proxy` 只经各自的命令修改，不在更新 DTO 里，更新时忽略。更新在同一任务里读取、合并并保存。
 

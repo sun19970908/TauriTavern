@@ -1,13 +1,12 @@
 // @ts-check
 import { characterAvatarFileNameFromStem } from '../../main/services/characters/character-identity.js';
-import { readCharacter } from './read.js';
 
 /** @param {ReturnType<import('../backend.js').createAsyncBackend>} backend @returns {import('../install.js').CommandHandlers} */
 export function createWriteCommands(backend) {
     const { request } = backend;
     return {
-        save_theme: async ({ dto }) => { await request('/api/themes/save', JSON.stringify(dto)); },
-        save_quick_reply_set: async ({ payload }) => { await request('/api/quick-replies/save', JSON.stringify(payload)); },
+        save_theme: async ({ json }) => { await request('/api/themes/save', json); },
+        save_quick_reply_set: async ({ json }) => { await request('/api/quick-replies/save', json); },
         update_character_card_data: async ({ name, dto }) => {
             if (dto.avatar_path != null || dto.crop != null) throw { Unsupported: 'Web Host does not edit character avatars' };
             const card = JSON.parse(dto.card_json);
@@ -31,11 +30,9 @@ export function createWriteCommands(backend) {
             }
             for (const greeting of data.alternate_greetings ?? []) entries.push(['alternate_greetings', greeting]);
             await request('/api/characters/edit', { kind: 'form', entries });
-            return readCharacter(backend, name);
         },
         merge_character_card_data: async ({ name, dto }) => {
             await request('/api/characters/merge-attributes', JSON.stringify({ ...JSON.parse(dto.update_json), avatar: characterAvatarFileNameFromStem(name) }));
-            return readCharacter(backend, name);
         },
     };
 }

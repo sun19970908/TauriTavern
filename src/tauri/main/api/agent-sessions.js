@@ -1,5 +1,6 @@
 import { ensureModelTargetLlmConnectionForProfile } from '../../../scripts/tauritavern/agent/model-target-llm-connection.js';
 import { updateFrozenMacroContext } from '../../../scripts/tauritavern/agent/frozen-run-input-snapshot.js';
+import { captureVariables } from '../../../scripts/variables/values.js';
 
 export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssemblyBridge }) {
     const preparing = new Set();
@@ -16,8 +17,8 @@ export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssem
         return safeInvoke('save_agent_session_profile', { dto: { profile } });
     }
 
-    async function send({ sessionId, text, variables } = {}) {
-        return startRun(requireSessionId(sessionId), { kind: 'message', text }, variables);
+    async function send({ sessionId, text, variables, beforeSeq } = {}) {
+        return startRun(requireSessionId(sessionId), { kind: 'message', text, ...optionalBeforeSeq(beforeSeq) }, variables);
     }
 
     async function compact({ sessionId } = {}) {
@@ -32,7 +33,7 @@ export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssem
                 import('../../../scripts/extensions.js'),
                 import('../../../scripts/macros/engine/MacroEnvBuilder.js'),
             ]);
-            const sessionVariables = structuredClone({
+            const sessionVariables = captureVariables({
                 local: variables?.local ?? {},
                 global: extension_settings.variables.global,
             });
@@ -67,6 +68,9 @@ export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssem
     return {
         profile: { load, save },
         create: () => safeInvoke('create_agent_session'),
+        fork({ sessionId, beforeSeq }) {
+            return safeInvoke('fork_agent_session', { dto: { sessionId: requireSessionId(sessionId), ...optionalBeforeSeq(beforeSeq) } });
+        },
         list: () => safeInvoke('list_agent_sessions'),
         rename({ sessionId, title }) {
             return safeInvoke('rename_agent_session', { dto: { sessionId: requireSessionId(sessionId), title } });
@@ -78,13 +82,17 @@ export function createAgentSessionsApi({ safeInvoke, promptAssembly, attachAssem
             const sessionId = requireSessionId(input?.sessionId);
             return safeInvoke('read_agent_session', { dto: {
                 sessionId,
-                ...(input.beforeSeq == null ? {} : { beforeSeq: input.beforeSeq }),
+                ...optionalBeforeSeq(input.beforeSeq),
                 ...(input.limit == null ? {} : { limit: input.limit }),
             } });
         },
         send,
         compact,
     };
+}
+
+function optionalBeforeSeq(beforeSeq) {
+    return beforeSeq == null ? {} : { beforeSeq };
 }
 
 function requireSessionId(value) {

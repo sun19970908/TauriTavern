@@ -1,5 +1,5 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use serde_json::{Value, json};
 use tokio::fs;
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::png_card_metadata::{
     is_png_bytes, read_character_data_from_png, read_text_chunks_from_png,
@@ -24,6 +25,16 @@ use tt_ports::repositories::character_repository::{
 };
 
 use super::FileCharacterRepository;
+
+fn write_card(image: &[u8], card_json: &str) -> Result<Vec<u8>, DomainError> {
+    let mut png = Vec::new();
+    write_character_data_to_png(Cursor::new(image), card_json, &mut png)?;
+    Ok(png)
+}
+
+fn read_card(png: &[u8]) -> Result<String, DomainError> {
+    read_character_data_from_png(Cursor::new(png))
+}
 
 fn build_minimal_png() -> Vec<u8> {
     let image = DynamicImage::ImageRgba8(RgbaImage::new(1, 1));
@@ -97,6 +108,7 @@ async fn repository_for_root(root: &Path) -> FileCharacterRepository {
     FileCharacterRepository::with_chat_repository(
         characters_dir,
         chats_dir,
+        root.join("user/images"),
         default_avatar,
         Arc::new(PngAvatarImages),
         chat_aliases,
@@ -116,7 +128,7 @@ fn character_card(name: &str, first_mes: &str) -> Value {
 
 async fn create_character(repository: &FileCharacterRepository, name: &str) {
     repository
-        .create_with_avatar(name, &character_card(name, "hello").to_string(), None, None)
+        .create_with_avatar(name, character_card(name, "hello").to_string(), None, None)
         .await
         .expect("create character");
 }
@@ -140,7 +152,7 @@ async fn find_by_name_preserves_nonstandard_create_date() {
         "create_date": "not-a-date",
     });
 
-    let source_png = write_character_data_to_png(
+    let source_png = write_card(
         &build_minimal_png(),
         &serde_json::to_string(&card_payload).expect("serialize card"),
     )
@@ -154,15 +166,15 @@ async fn find_by_name_preserves_nonstandard_create_date() {
     let loaded = repository
         .find_by_name("InvalidDate")
         .await
-        .expect("load character");
+        .expect("load character")
+        .character;
 
     assert_eq!(loaded.create_date, "not-a-date");
 
     let updated_png = fs::read(&character_path)
         .await
         .expect("read updated character png");
-    let updated_json =
-        read_character_data_from_png(&updated_png).expect("extract updated card json");
+    let updated_json = read_card(&updated_png).expect("extract updated card json");
     let updated_value: serde_json::Value =
         serde_json::from_str(&updated_json).expect("parse updated card json");
 
@@ -182,69 +194,68 @@ async fn create_with_avatar_allocates_unique_file_stems() {
     let created_first = repository
         .create_with_avatar(
             "Duplicate",
-            &character_card("Duplicate", "First greeting").to_string(),
+            character_card("Duplicate", "First greeting").to_string(),
             None,
             None,
         )
         .await
-        .expect("create first character")
-        .character;
+        .expect("create first character");
 
     let created_second = repository
         .create_with_avatar(
             "Duplicate",
-            &character_card("Duplicate", "Second greeting").to_string(),
+            character_card("Duplicate", "Second greeting").to_string(),
             None,
             None,
         )
         .await
-        .expect("create second character")
-        .character;
+        .expect("create second character");
 
-    assert_eq!(created_first.avatar, "Duplicate.png");
-    assert_eq!(created_second.avatar, "Duplicate1.png");
+    assert_eq!(created_first.character_id, "Duplicate");
+    assert_eq!(created_second.character_id, "Duplicate1");
 
     let loaded_first = repository
         .find_by_name("Duplicate")
         .await
-        .expect("load first character");
+        .expect("load first character")
+        .character;
     let loaded_second = repository
         .find_by_name("Duplicate1")
         .await
-        .expect("load second character");
+        .expect("load second character")
+        .character;
 
     assert_eq!(loaded_first.first_mes, "First greeting");
     assert_eq!(loaded_second.first_mes, "Second greeting");
 }
 
 #[tokio::test]
-async fn write_character_card_json_canonicalizes_dirty_metadata_chunks() {
+async fn write_character_card_json_rewrites_only_what_differs_from_the_canonical_file() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let repository = repository_for_root(temp.path()).await;
 
     create_character(&repository, "Dirty Chunks").await;
-    repository
-        .find_all(true)
-        .await
-        .expect("create persistent shallow index");
 
     let character_path = temp.path().join("characters").join("Dirty Chunks.png");
     let clean_png = fs::read(&character_path)
         .await
         .expect("read clean character png");
-    let selected_json =
-        read_character_data_from_png(&clean_png).expect("extract selected character data");
+    let selected_json = read_card(&clean_png).expect("extract selected character data");
     let stale_json = r#"{"spec":"chara_card_v2","spec_version":"2.0","name":"Dirty Chunks","description":"stale"}"#;
-    let mut stale_chunk = Vec::new();
-    write_text_chunk(&mut stale_chunk, "chara", &BASE64.encode(stale_json));
-    let dirty_png =
-        replace_text_chunks(&clean_png, &[], &stale_chunk).expect("append stale chara chunk");
+    let stale_text = BASE64.encode(stale_json);
+    let mut dirty_png = Vec::new();
+    replace_text_chunks(Cursor::new(clean_png), &[], &mut dirty_png, |output| {
+        write_text_chunk(output, "chara", stale_text.len(), |output| {
+            output.write_all(stale_text.as_bytes())
+        })
+    })
+    .expect("append stale chara chunk");
     fs::write(&character_path, dirty_png)
         .await
         .expect("write dirty metadata chunks");
 
     repository
-        .write_character_card_json("Dirty Chunks", &selected_json, None, None)
+        .write_character_card_json("Dirty Chunks", selected_json.clone(), None, None)
         .await
         .expect("canonicalize dirty metadata");
 
@@ -261,7 +272,14 @@ async fn write_character_card_json_canonicalizes_dirty_metadata_chunks() {
         .count();
 
     assert_eq!(character_chunks_count, 2);
-    assert!(!shallow_index_path(temp.path()).exists());
+
+    let modified = || std::fs::metadata(&character_path).and_then(|file| file.modified());
+    let rewritten_at = modified().expect("read modification time");
+    repository
+        .write_character_card_json("Dirty Chunks", selected_json, None, None)
+        .await
+        .expect("save the same card again");
+    assert_eq!(modified().expect("read modification time"), rewritten_at);
 }
 
 #[tokio::test]
@@ -270,10 +288,6 @@ async fn write_character_card_json_replaces_avatar_even_when_metadata_is_unchang
     let repository = repository_for_root(temp.path()).await;
 
     create_character(&repository, "Avatar Edit").await;
-    repository
-        .find_all(true)
-        .await
-        .expect("create persistent shallow index");
 
     let avatar_path = temp.path().join("replacement-avatar.png");
     fs::write(&avatar_path, build_distinct_png())
@@ -282,7 +296,7 @@ async fn write_character_card_json_replaces_avatar_even_when_metadata_is_unchang
     let card_json = character_card("Avatar Edit", "hello").to_string();
 
     repository
-        .write_character_card_json("Avatar Edit", &card_json, Some(&avatar_path), None)
+        .write_character_card_json("Avatar Edit", card_json, Some(&avatar_path), None)
         .await
         .expect("replace avatar");
 
@@ -294,7 +308,48 @@ async fn write_character_card_json_replaces_avatar_even_when_metadata_is_unchang
 
     assert_eq!(stored_image.width(), 2);
     assert_eq!(stored_image.height(), 2);
-    assert!(!shallow_index_path(temp.path()).exists());
+}
+
+#[tokio::test]
+async fn listing_after_writes_shows_the_stored_cards() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = repository_for_root(temp.path()).await;
+    for name in ["Deleted", "Edited", "Kept", "Old Name"] {
+        create_character(&repository, name).await;
+    }
+    repository.find_all().await.expect("build the list index");
+
+    let mut edited = character_card("Edited", "hello");
+    edited["data"]["creator"] = json!("New Creator");
+    repository
+        .write_character_card_json("Edited", edited.to_string(), None, None)
+        .await
+        .expect("edit character");
+    repository
+        .rename("Old Name", "New Name")
+        .await
+        .expect("rename character");
+    repository
+        .delete("Deleted", false)
+        .await
+        .expect("delete character");
+
+    let listed: Vec<_> = repository
+        .find_all()
+        .await
+        .expect("list characters")
+        .into_iter()
+        .map(|character| (character.avatar, character.name, character.creator))
+        .collect();
+    let entry = |name: &str, creator: &str| (format!("{name}.png"), name.into(), creator.into());
+    assert_eq!(
+        listed,
+        [
+            entry("Edited", "New Creator"),
+            entry("Kept", ""),
+            entry("New Name", "")
+        ]
+    );
 }
 
 #[tokio::test]
@@ -305,15 +360,14 @@ async fn create_with_avatar_sanitizes_file_stem_like_sillytavern() {
     let created = repository
         .create_with_avatar(
             "Unsafe/Name",
-            &character_card("Unsafe/Name", "Hi").to_string(),
+            character_card("Unsafe/Name", "Hi").to_string(),
             None,
             None,
         )
         .await
-        .expect("create character")
-        .character;
+        .expect("create character");
 
-    assert_eq!(created.avatar, "UnsafeName.png");
+    assert_eq!(created.character_id, "UnsafeName");
 }
 
 #[tokio::test]
@@ -329,7 +383,7 @@ async fn create_with_avatar_invalid_avatar_bytes_falls_back_to_default_avatar() 
     let result = repository
         .create_with_avatar(
             "Invalid Avatar",
-            &character_card("Invalid Avatar", "hello").to_string(),
+            character_card("Invalid Avatar", "hello").to_string(),
             Some(&invalid_avatar_path),
             None,
         )
@@ -340,9 +394,8 @@ async fn create_with_avatar_invalid_avatar_bytes_falls_back_to_default_avatar() 
         result.warnings[0].code,
         CHARACTER_CREATE_WARNING_AVATAR_IMPORT_FAILED
     );
-    let created = result.character;
 
-    let stored_path = temp.path().join("characters").join(&created.avatar);
+    let stored_path = temp.path().join("characters/Invalid Avatar.png");
     let stored_bytes = fs::read(&stored_path)
         .await
         .expect("read stored character png");
@@ -350,8 +403,7 @@ async fn create_with_avatar_invalid_avatar_bytes_falls_back_to_default_avatar() 
     assert_eq!(stored_image.width(), 1);
     assert_eq!(stored_image.height(), 1);
 
-    let stored_json =
-        read_character_data_from_png(&stored_bytes).expect("extract stored character data");
+    let stored_json = read_card(&stored_bytes).expect("extract stored character data");
     let stored_value: serde_json::Value =
         serde_json::from_str(&stored_json).expect("parse stored character data");
     assert_eq!(
@@ -381,7 +433,7 @@ async fn duplicate_copies_png_bytes_and_uses_upstream_suffix() {
             }
         }
     });
-    let source_png = write_character_data_to_png(
+    let source_png = write_card(
         &build_distinct_png(),
         &serde_json::to_string(&card_payload).expect("serialize card"),
     )
@@ -394,7 +446,7 @@ async fn duplicate_copies_png_bytes_and_uses_upstream_suffix() {
         .expect("write source character png");
     fs::write(
         &occupied_path,
-        write_character_data_to_png(
+        write_card(
             &build_minimal_png(),
             &serde_json::to_string(&json!({ "name": "Occupied", "first_mes": "hi" }))
                 .expect("serialize occupied card"),
@@ -409,8 +461,7 @@ async fn duplicate_copies_png_bytes_and_uses_upstream_suffix() {
         .await
         .expect("duplicate character");
 
-    assert_eq!(duplicated.avatar, "Alice_3.png");
-    assert_eq!(duplicated.file_name, Some("Alice_3".to_string()));
+    assert_eq!(duplicated, "Alice_3");
 
     let duplicated_path = temp.path().join("characters").join("Alice_3.png");
     let duplicated_bytes = fs::read(&duplicated_path)
@@ -418,8 +469,7 @@ async fn duplicate_copies_png_bytes_and_uses_upstream_suffix() {
         .expect("read duplicated character png");
     assert_eq!(duplicated_bytes, source_png);
 
-    let duplicated_json =
-        read_character_data_from_png(&duplicated_bytes).expect("extract duplicated card json");
+    let duplicated_json = read_card(&duplicated_bytes).expect("extract duplicated card json");
     let duplicated_value: serde_json::Value =
         serde_json::from_str(&duplicated_json).expect("parse duplicated card json");
     assert_eq!(
@@ -436,8 +486,8 @@ async fn import_png_does_not_eagerly_create_chat_file() {
     let mut card = character_card("Test Character", "Hello from import");
     card["chat"] = json!("Imported Chat");
 
-    let source_png = write_character_data_to_png(&build_minimal_png(), &card.to_string())
-        .expect("embed card in png");
+    let source_png =
+        write_card(&build_minimal_png(), &card.to_string()).expect("embed card in png");
     let import_path = temp.path().join("upload.png");
     fs::write(&import_path, source_png)
         .await
@@ -446,7 +496,8 @@ async fn import_png_does_not_eagerly_create_chat_file() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import png character");
+        .expect("import png character")
+        .character;
 
     let character_id = imported.avatar.trim_end_matches(".png").to_string();
     let chat_path = temp
@@ -478,7 +529,8 @@ async fn import_json_uses_exact_preserved_file_name() {
     let imported = repository
         .import_character(&import_path, Some("Preserved.png".to_string()))
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     assert_eq!(imported.avatar, "Preserved.png");
     assert!(
@@ -503,7 +555,7 @@ async fn failed_replace_keeps_existing_character() {
     repository
         .create_with_avatar(
             "Preserved",
-            &character_card("Preserved", "old first message").to_string(),
+            character_card("Preserved", "old first message").to_string(),
             None,
             None,
         )
@@ -523,7 +575,8 @@ async fn failed_replace_keeps_existing_character() {
     let reloaded = repository
         .find_by_name("Preserved")
         .await
-        .expect("reload existing character");
+        .expect("reload existing character")
+        .character;
     assert_eq!(reloaded.first_mes, "old first message");
 }
 
@@ -581,7 +634,7 @@ async fn import_png_preserves_unknown_card_fields() {
         }
     });
 
-    let source_png = write_character_data_to_png(
+    let source_png = write_card(
         &build_minimal_png(),
         &serde_json::to_string(&card_payload).expect("serialize card"),
     )
@@ -594,7 +647,8 @@ async fn import_png_preserves_unknown_card_fields() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import png character");
+        .expect("import png character")
+        .character;
 
     let stored_name = imported.avatar.trim_end_matches(".png");
     let stored_json = repository
@@ -666,7 +720,7 @@ async fn import_png_preserves_open_card_field_types() {
             }
         }
     });
-    let source_png = write_character_data_to_png(
+    let source_png = write_card(
         &build_minimal_png(),
         &serde_json::to_string(&card_payload).expect("serialize card"),
     )
@@ -679,7 +733,8 @@ async fn import_png_preserves_open_card_field_types() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import open character card");
+        .expect("import open character card")
+        .character;
     let stored_json = repository
         .read_character_card_json(imported.avatar.trim_end_matches(".png"))
         .await
@@ -749,7 +804,8 @@ async fn import_json_preserves_unknown_card_fields() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     let stored_name = imported.avatar.trim_end_matches(".png");
     let stored_json = repository
@@ -795,7 +851,8 @@ async fn import_legacy_json_persists_a_v2_fallback_without_dropping_unknown_fiel
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import legacy card");
+        .expect("import legacy card")
+        .character;
     let stored_png = fs::read(temp.path().join("characters").join(&imported.avatar))
         .await
         .expect("read imported card");
@@ -865,7 +922,8 @@ async fn import_v3_uses_data_fields_when_top_level_is_stale() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import stale root character");
+        .expect("import stale root character")
+        .character;
 
     assert_eq!(imported.name, "Canonical Import");
     assert_eq!(imported.description, "canonical desc");
@@ -928,7 +986,8 @@ async fn import_json_preserves_top_level_alternate_greetings_array() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     assert_eq!(
         imported.data.alternate_greetings,
@@ -964,7 +1023,8 @@ async fn import_json_with_only_alternate_greetings_keeps_payload_for_first_open(
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     let character_id = imported.avatar.trim_end_matches(".png").to_string();
     let chat_path = temp
@@ -1004,7 +1064,8 @@ async fn import_json_with_lone_surrogate_escape_sequence_succeeds() {
     let imported = repository
         .import_character(&import_path, None)
         .await
-        .expect("import json character");
+        .expect("import json character")
+        .character;
 
     assert_eq!(imported.first_mes, "Hello \u{FFFD}");
     assert_eq!(imported.data.first_mes, "Hello \u{FFFD}");
@@ -1057,7 +1118,7 @@ async fn v2_data_metadata_is_canonical_for_full_and_shallow_reads() {
         }
     });
 
-    let source_png = write_character_data_to_png(
+    let source_png = write_card(
         &build_minimal_png(),
         &serde_json::to_string(&card_payload).expect("serialize card"),
     )
@@ -1072,7 +1133,8 @@ async fn v2_data_metadata_is_canonical_for_full_and_shallow_reads() {
     let full = repository
         .find_by_name("MetadataTarget")
         .await
-        .expect("load full character");
+        .expect("load full character")
+        .character;
     assert_eq!(full.description, "data desc");
     assert_eq!(full.personality, "data persona");
     assert_eq!(full.scenario, "data scenario");
@@ -1086,7 +1148,7 @@ async fn v2_data_metadata_is_canonical_for_full_and_shallow_reads() {
     assert_eq!(full.character_version, "1.1-data");
 
     let shallow = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("load shallow character list");
     assert_eq!(shallow.len(), 1);
@@ -1110,7 +1172,7 @@ async fn missing_chat_identity_is_stable_and_incompatible_index_is_rebuilt() {
         "name": "Stable Missing",
         "first_mes": "hello",
     });
-    let source_png = write_character_data_to_png(
+    let source_png = write_card(
         &build_minimal_png(),
         &serde_json::to_string(&card_payload).expect("serialize card"),
     )
@@ -1123,18 +1185,20 @@ async fn missing_chat_identity_is_stable_and_incompatible_index_is_rebuilt() {
     .expect("write character png");
 
     let shallow = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("load shallow character list");
     let full = repository
         .find_by_name("StableMissing")
         .await
-        .expect("load full character");
+        .expect("load full character")
+        .character;
     let reopened = repository_for_root(temp.path())
         .await
         .find_by_name("StableMissing")
         .await
-        .expect("reload full character");
+        .expect("reload full character")
+        .character;
 
     let index_path = shallow_index_path(temp.path());
     let mut stale_index: Value = serde_json::from_slice(
@@ -1153,7 +1217,7 @@ async fn missing_chat_identity_is_stable_and_incompatible_index_is_rebuilt() {
     .expect("write stale shallow index");
     let rebuilt = repository_for_root(temp.path())
         .await
-        .find_all(true)
+        .find_all()
         .await
         .expect("rebuild stale shallow index");
 
@@ -1175,7 +1239,7 @@ async fn legacy_cards_get_data_size_after_normalization() {
         "first_mes": "hello",
         "tags": ["x", "😀"],
     });
-    let source_png = write_character_data_to_png(
+    let source_png = write_card(
         &build_minimal_png(),
         &serde_json::to_string(&card_payload).expect("serialize card"),
     )
@@ -1190,11 +1254,12 @@ async fn legacy_cards_get_data_size_after_normalization() {
     let full = repository
         .find_by_name("LegacySize")
         .await
-        .expect("load full character");
+        .expect("load full character")
+        .character;
     assert!(full.data_size > 0);
 
     let shallow = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("load shallow character list");
     assert_eq!(shallow.len(), 1);
@@ -1219,7 +1284,7 @@ async fn unreadable_chat_statistics_do_not_hide_the_character() {
 
     let reopened = repository_for_root(temp.path()).await;
     let shallow = reopened
-        .find_all(true)
+        .find_all()
         .await
         .expect("list character despite unreadable chat statistics");
     assert_eq!(shallow.len(), 1);
@@ -1229,7 +1294,8 @@ async fn unreadable_chat_statistics_do_not_hide_the_character() {
     let full = reopened
         .find_by_name("Stats Fallback")
         .await
-        .expect("read character despite unreadable chat statistics");
+        .expect("read character despite unreadable chat statistics")
+        .character;
     assert_eq!((full.chat_size, full.date_last_chat), (0, 0));
 }
 
@@ -1241,7 +1307,7 @@ async fn unreadable_character_does_not_restore_the_entire_stale_shallow_index() 
         create_character(&repository, name).await;
     }
     repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("build initial shallow index");
 
@@ -1251,7 +1317,7 @@ async fn unreadable_character_does_not_restore_the_entire_stale_shallow_index() 
     let added = json!({ "name": "Added", "first_mes": "hello" });
     fs::write(
         temp.path().join("characters/Added.png"),
-        write_character_data_to_png(
+        write_card(
             &build_minimal_png(),
             &serde_json::to_string(&added).expect("serialize added card"),
         )
@@ -1261,7 +1327,7 @@ async fn unreadable_character_does_not_restore_the_entire_stale_shallow_index() 
     .expect("write added character");
 
     let avatars: Vec<_> = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("rebuild partial shallow index")
         .into_iter()
@@ -1308,7 +1374,7 @@ async fn character_chat_listing_reads_legacy_alias_directory() {
         .await
         .expect("clear character cache");
     let characters = repository
-        .find_all(true)
+        .find_all()
         .await
         .expect("list shallow characters");
     let alice = characters
@@ -1339,14 +1405,13 @@ async fn rename_moves_legacy_alias_chat_directory_to_new_canonical_dir() {
         .await
         .expect("rename character");
 
-    assert_eq!(renamed.name, "Renamed:/Name");
-    assert_eq!(renamed.avatar, "RenamedName.png");
-    assert!(
-        temp.path()
-            .join("characters")
-            .join("RenamedName.png")
-            .exists()
-    );
+    assert_eq!(renamed, "RenamedName");
+    let stored = repository
+        .find_by_name("RenamedName")
+        .await
+        .expect("load renamed character")
+        .character;
+    assert_eq!(stored.name, "Renamed:/Name");
     assert!(!temp.path().join("characters").join("Alice#1.png").exists());
     assert!(
         temp.path()
@@ -1396,8 +1461,7 @@ async fn rename_uses_next_available_file_stem_when_target_exists() {
         .await
         .expect("rename character with conflict");
 
-    assert_eq!(renamed.name, "Taken");
-    assert_eq!(renamed.avatar, "Taken1.png");
+    assert_eq!(renamed, "Taken1");
     assert!(temp.path().join("characters").join("Taken.png").exists());
     assert!(temp.path().join("characters").join("Taken1.png").exists());
     assert!(!temp.path().join("characters").join("Source.png").exists());
@@ -1413,28 +1477,27 @@ async fn rename_preserves_avatar_pixel_data() {
         .await
         .expect("write custom avatar png");
 
-    let created = repository
+    repository
         .create_with_avatar(
             "Original",
-            &character_card("Original", "hello").to_string(),
+            character_card("Original", "hello").to_string(),
             Some(&avatar_path),
             None,
         )
         .await
-        .expect("create character with avatar")
-        .character;
+        .expect("create character with avatar");
 
-    let old_file_path = temp.path().join("characters").join(&created.avatar);
+    let old_file_path = temp.path().join("characters/Original.png");
     let old_bytes = fs::read(&old_file_path)
         .await
         .expect("read old character file");
 
-    let renamed = repository
+    repository
         .rename("Original", "Renamed")
         .await
         .expect("rename character");
 
-    let new_file_path = temp.path().join("characters").join(&renamed.avatar);
+    let new_file_path = temp.path().join("characters/Renamed.png");
     let new_bytes = fs::read(&new_file_path)
         .await
         .expect("read renamed character file");
@@ -1465,7 +1528,7 @@ async fn write_character_card_json_rejects_invalid_avatar_bytes() {
     let result = repository
         .write_character_card_json(
             "Strict Avatar Target",
-            &card_json,
+            card_json,
             Some(&invalid_avatar_path),
             None,
         )
@@ -1475,14 +1538,33 @@ async fn write_character_card_json_rejects_invalid_avatar_bytes() {
 }
 
 #[tokio::test]
+async fn extensions_rust_does_not_read_stay_in_the_text() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = repository_for_root(temp.path()).await;
+    create_character(&repository, "Alice").await;
+
+    let card = r#"{"spec":"chara_card_v3","spec_version":"3.0","name":"Alice","data":{"name":"Alice","extensions":{"note":"\ud83d","world":"Lore"}}}"#;
+    repository
+        .write_character_card_json("Alice", card.to_string(), None, None)
+        .await
+        .expect("store the card");
+
+    let stored = repository
+        .find_by_name("Alice")
+        .await
+        .expect("read the card");
+    assert_eq!(stored.card_json, card);
+    assert_eq!(stored.character.data.extensions.world(), "Lore");
+}
+
+#[tokio::test]
 async fn writes_reject_an_unreadable_card_before_changing_files() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let repository = repository_for_root(temp.path()).await;
 
     // A lone surrogate escape is valid JSON text that Rust cannot decode.
-    let card = r#"{"name":"Alice","data":{"name":"Alice","extensions":{"note":"\ud83d"}}}"#;
-    let stored_png =
-        write_character_data_to_png(&build_minimal_png(), card).expect("embed card in png");
+    let card = r#"{"name":"Alice","data":{"name":"Alice","creator":"\ud83d"}}"#;
+    let stored_png = write_card(&build_minimal_png(), card).expect("embed card in png");
     let character_path = temp.path().join("characters").join("Alice.png");
     fs::write(&character_path, &stored_png)
         .await
@@ -1501,7 +1583,7 @@ async fn writes_reject_an_unreadable_card_before_changing_files() {
         .await
         .expect_err("rename must reject the card");
     repository
-        .write_character_card_json("Alice", card, Some(&avatar_path), None)
+        .write_character_card_json("Alice", card.to_string(), Some(&avatar_path), None)
         .await
         .expect_err("avatar replacement must reject the card");
 
@@ -1511,4 +1593,207 @@ async fn writes_reject_an_unreadable_card_before_changing_files() {
     );
     assert!(!temp.path().join("characters").join("Bob.png").exists());
     assert!(chat_dir.exists());
+}
+
+type PackedAsset<'a> = (&'a str, &'a str, &'a str, &'a str, Option<&'a [u8]>);
+
+fn charx(assets: &[PackedAsset<'_>]) -> Vec<u8> {
+    let mut card = character_card("Alice", "packed");
+    card["data"]["assets"] = assets
+        .iter()
+        .map(|(kind, name, ext, entry, _)| {
+            json!({ "type": kind, "name": name, "ext": ext, "uri": format!("embeded://{entry}") })
+        })
+        .collect();
+
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let mut add = |name: &str, bytes: &[u8]| {
+        writer.start_file(name, options).expect("start entry");
+        writer.write_all(bytes).expect("write entry");
+    };
+    for (_, _, _, entry, content) in assets {
+        if let Some(content) = content {
+            add(entry, content);
+        }
+    }
+    add("card.json", card.to_string().as_bytes());
+    writer.finish().expect("finish archive").into_inner()
+}
+
+fn stored_files(root: &Path) -> Vec<String> {
+    fn walk(directory: &Path, root: &Path, files: &mut Vec<String>) {
+        for entry in std::fs::read_dir(directory).into_iter().flatten() {
+            let path = entry.expect("read entry").path();
+            if path.is_dir() {
+                walk(&path, root, files);
+            } else {
+                let path = path.strip_prefix(root).expect("path in root");
+                files.push(path.to_str().expect("UTF-8 path").replace('\\', "/"));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&root.join("characters"), root, &mut files);
+    walk(&root.join("user/images"), root, &mut files);
+    files.sort();
+    files
+}
+
+#[tokio::test]
+async fn charx_import_stores_each_file_where_it_is_shown() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = repository_for_root(temp.path()).await;
+    let sprites = temp.path().join("characters/Alice");
+    std::fs::create_dir_all(&sprites).expect("create sprite folder");
+    std::fs::write(sprites.join("sad.gif"), b"old").expect("write old sprite");
+
+    let avatar = build_distinct_png();
+    let mut archive = b"\xff\xd8 a JPEG in front of the archive \xff\xd9".to_vec();
+    archive.extend(charx(&[
+        ("icon", "other", "png", "icon/other.png", Some(b"other")),
+        ("icon", "main", "png", "icon/main.png", Some(&avatar)),
+        ("emotion", "기쁨", "png", "emotion/기쁨.png", Some(b"joy")),
+        (
+            "emotion",
+            "Happy Face.png",
+            "png",
+            "emotion/1.png",
+            Some(b"1"),
+        ),
+        ("emotion", "happy face", "png", "emotion/2.png", Some(b"2")),
+        (
+            "emotion",
+            "sad",
+            "unknown",
+            "emotion/sad.webp",
+            Some(b"sad"),
+        ),
+        (
+            "background",
+            "Rainy Night",
+            "jpg",
+            "night.jpg",
+            Some(b"night"),
+        ),
+        ("x-risu-asset", "雨夜", "webp", "雨夜.webp", Some(b"rain")),
+        (
+            "x-risu-asset",
+            "../?",
+            "png",
+            "unnamed.png",
+            Some(b"unnamed"),
+        ),
+        ("x-risu-asset", "clip", "mp4", "clip.mp4", Some(b"clip")),
+        ("x-risu-asset", "theme", "mp3", "theme.mp3", Some(b"theme")),
+        ("x-risu-asset", "missing", "png", "missing.png", None),
+    ]));
+    let import_path = temp.path().join("upload.charx");
+    std::fs::write(&import_path, archive).expect("write archive");
+
+    let imported = repository
+        .import_character(&import_path, None)
+        .await
+        .expect("import archive")
+        .character;
+
+    assert_eq!(imported.first_mes, "packed");
+    assert_eq!(
+        stored_files(temp.path()),
+        [
+            "characters/Alice.png",
+            "characters/Alice/backgrounds/rainy_night.jpg",
+            "characters/Alice/happy-face-1.png",
+            "characters/Alice/happy-face.png",
+            "characters/Alice/sad.webp",
+            "characters/Alice/기쁨.png",
+            "user/images/Alice/clip.mp4",
+            "user/images/Alice/misc-8.png",
+            "user/images/Alice/雨夜.webp",
+        ]
+    );
+    let stored = std::fs::read(temp.path().join("characters/Alice.png")).expect("read card");
+    assert_eq!(
+        image::load_from_memory(&stored).expect("decode card"),
+        image::load_from_memory(&avatar).expect("decode avatar")
+    );
+}
+
+#[tokio::test]
+async fn card_files_are_replaced_and_deleted_with_their_card() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let repository = repository_for_root(temp.path()).await;
+    let import_path = temp.path().join("upload.charx");
+
+    std::fs::write(
+        &import_path,
+        charx(&[
+            ("emotion", "joy", "png", "joy.png", Some(b"first joy")),
+            ("emotion", "sad", "png", "sad.png", Some(b"sad")),
+            ("background", "night", "png", "night.png", Some(b"night")),
+            ("x-risu-asset", "old", "png", "old.png", Some(b"old")),
+        ]),
+    )
+    .expect("write first archive");
+    repository
+        .import_character(&import_path, None)
+        .await
+        .expect("import first archive");
+    let sprites = temp.path().join("characters/Alice");
+    let gallery = temp.path().join("user/images/Alice");
+    std::fs::write(gallery.join("new.jpg"), b"own").expect("write own picture");
+    std::fs::rename(sprites.join("sad.png"), sprites.join("sad.gif")).expect("change format");
+    let before = stored_files(temp.path());
+
+    let second = charx(&[
+        ("icon", "main", "avif", "main.avif", Some(b"no decoder")),
+        ("emotion", "joy", "webp", "joy.webp", Some(b"second joy")),
+        (
+            "x-risu-asset",
+            "new",
+            "png",
+            "new.png",
+            Some(b"new picture"),
+        ),
+    ]);
+    let mut damaged = second.clone();
+    let content = second
+        .windows(11)
+        .position(|bytes| bytes == b"new picture")
+        .expect("find entry content");
+    damaged[content] ^= 1;
+    std::fs::write(&import_path, damaged).expect("write damaged archive");
+    repository
+        .replace_character(&import_path, "Alice", "")
+        .await
+        .expect_err("a damaged archive must be rejected");
+    assert_eq!(stored_files(temp.path()), before);
+
+    std::fs::write(&import_path, second).expect("write second archive");
+    repository
+        .replace_character(&import_path, "Alice", "")
+        .await
+        .expect("replace from second archive");
+    let replaced = [
+        "characters/Alice.png",
+        "characters/Alice/joy.webp",
+        "user/images/Alice/new.jpg",
+        "user/images/Alice/new.png",
+    ];
+    assert_eq!(stored_files(temp.path()), replaced);
+
+    let copy = repository.duplicate("Alice").await.expect("duplicate");
+    repository
+        .delete(&copy, true)
+        .await
+        .expect("delete duplicate");
+    assert_eq!(stored_files(temp.path()), replaced);
+
+    std::fs::rename(sprites.join("joy.webp"), sprites.join("joy.png")).expect("change format");
+    repository
+        .delete("Alice", true)
+        .await
+        .expect("delete character");
+    assert_eq!(stored_files(temp.path()), ["user/images/Alice/new.jpg"]);
+    assert!(!sprites.exists());
 }

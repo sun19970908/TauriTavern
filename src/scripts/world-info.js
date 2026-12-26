@@ -299,6 +299,16 @@ class WorldInfoBuffer {
     #startDepth = 0;
 
     /**
+     * @type {string} The text last searched ignoring case
+     */
+    #searchedText = '';
+
+    /**
+     * @type {string} The same text in lower case, shared by all the keys searched in it
+     */
+    #searchedLowerCase = '';
+
+    /**
      * Initialize the buffer with the given messages.
      * @param {string[]} messages Array of messages to add to the buffer
      * @param {WIGlobalScanData} globalScanData Chat independent context to be scanned
@@ -326,14 +336,13 @@ class WorldInfoBuffer {
     }
 
     /**
-     * Gets a string that respects the case sensitivity setting
-     * @param {string} str The string to transform
-     * @param {WIScanEntry} entry The entry that triggered the scan
-     * @returns {string} The transformed string
-    */
-    #transformString(str, entry) {
-        const caseSensitive = entry.caseSensitive ?? world_info_case_sensitive;
-        return caseSensitive ? str : str.toLowerCase();
+     * @param {string} haystack The string to search in
+     * @returns {string} The string in lower case
+     */
+    #lowerCaseHaystack(haystack) {
+        if (haystack !== this.#searchedText) this.#searchedLowerCase = haystack.toLowerCase();
+        this.#searchedText = haystack;
+        return this.#searchedLowerCase;
     }
 
     /**
@@ -408,28 +417,24 @@ class WorldInfoBuffer {
         }
 
         // Otherwise we do normal matching of plaintext with the chosen entry settings
-        haystack = this.#transformString(haystack, entry);
-        const transformedString = this.#transformString(needle, entry);
+        const caseSensitive = entry.caseSensitive ?? world_info_case_sensitive;
         const matchWholeWords = entry.matchWholeWords ?? world_info_match_whole_words;
-
-        if (matchWholeWords) {
-            const keyWords = transformedString.split(/\s+/);
-
-            if (keyWords.length > 1) {
-                return haystack.includes(transformedString);
-            }
-            else {
-                // Use custom boundaries to include punctuation and other non-alphanumeric characters
-                const regex = new RegExp(`(?:^|\\W)(${escapeRegex(transformedString)})(?:$|\\W)`);
-                if (regex.test(haystack)) {
-                    return true;
-                }
-            }
-        } else {
-            return haystack.includes(transformedString);
+        if (!caseSensitive) {
+            haystack = this.#lowerCaseHaystack(haystack);
+            needle = needle.toLowerCase();
         }
 
-        return false;
+        if (!haystack.includes(needle)) {
+            return false;
+        }
+
+        // A phrase matches wherever it occurs; only a single word needs boundaries
+        if (!matchWholeWords || /\s/.test(needle)) {
+            return true;
+        }
+
+        // Use custom boundaries to include punctuation and other non-alphanumeric characters
+        return new RegExp(`(?:^|\\W)(${escapeRegex(needle)})(?:$|\\W)`).test(haystack);
     }
 
     /**
@@ -2621,7 +2626,7 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
                 label: t`Starting value`,
                 tooltip: t`The Order value assigned to the first entry. In descending mode, values count down from here; in ascending mode, values count up from here.` + ' ' + t`(${entryCount} entries total)`,
                 type: 'number',
-                defaultState: '100',
+                defaultState: String(Math.max(newWorldInfoEntryTemplate.order, entryCount - 1)),
                 min: 0,
                 step: 1,
                 autoFocus: true,
@@ -2656,7 +2661,6 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
         startInput.addEventListener('input', () => updateWarning(startInput, stepInput, ascendingInput));
         stepInput.addEventListener('input', () => updateWarning(startInput, stepInput, ascendingInput));
         ascendingInput.addEventListener('change', () => updateWarning(startInput, stepInput, ascendingInput));
-        updateWarning(startInput, stepInput, ascendingInput);
 
         const result = await popup.show();
         if (result !== POPUP_RESULT.AFFIRMATIVE) return;

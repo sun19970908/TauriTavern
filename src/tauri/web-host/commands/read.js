@@ -9,17 +9,17 @@ export function settingsRevision(settings) {
     return { hash_algorithm: 'web-host-settings-sha256-v1', settings_hash: sha256(settings) };
 }
 
-/** Keep ST's raw card body and metadata in the native command DTO. @param {any} character */
-function characterDto(character) {
-    return { ...character, extensions: character.data?.extensions, json_data: character.json_data ?? null };
+/** @param {any} character */
+function characterListEntry(character) {
+    return { ...character, extensions: character.data?.extensions };
 }
 
 /** @param {ReturnType<import('../backend.js').createAsyncBackend>} backend @param {string} name */
-export async function readCharacter({ json }, name) {
+async function readCharacter({ json }, name) {
     const avatar = characterAvatarFileNameFromStem(name);
     const character = await json('/api/characters/get', { avatar_url: avatar });
     if (typeof character.json_data !== 'string') throw new Error(`/api/characters/get (${avatar}): expected raw card text in json_data`);
-    return characterDto(character);
+    return character;
 }
 
 /** @param {ReturnType<import('../backend.js').createAsyncBackend>} backend @returns {import('../install.js').CommandHandlers} */
@@ -29,7 +29,7 @@ export function createReadCommands(backend) {
         get_client_version: () => json('/version', undefined, 'GET'),
         list_active_agent_runs: () => [],
         get_bootstrap_metadata: async () => ({
-            characters: (await json('/api/characters/all')).map(characterDto), groups: await json('/api/groups/all'),
+            characters: (await json('/api/characters/all')).map(characterListEntry), groups: await json('/api/groups/all'),
             avatars: await json('/api/avatars/get'), secret_state: await json('/api/secrets/read'),
             available_chat_completion_sources: 'all',
             available_text_completion_types: 'all',
