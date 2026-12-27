@@ -39,6 +39,7 @@ export function createReadCommands(backend) {
             response.tauritavern_settings_revision ??= settingsRevision(response.settings);
             return new TextEncoder().encode(JSON.stringify(response));
         },
+get_world_names: async () => (await json('/api/settings/get')).world_names,
         get_personas: async () => personaRecords(JSON.parse((await json('/api/settings/get')).settings)),
         read_secret_state: () => json('/api/secrets/read'),
         get_character: ({ name }) => readCharacter(backend, name),

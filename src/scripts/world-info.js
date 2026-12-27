@@ -37,6 +37,7 @@ import { getOrCreatePersonaDescriptor, setPersonaDescription, user_avatar } from
 import { normalizeWorldInfoActivationBatch } from './tauritavern/agent/world-info-activation.js';
 import { canPrefetchWorldInfoTokenCount, getWorldInfoTokenPrefetchBatch } from './world-info-token-prefetch.js';
 import { LorebookAdoptionConflictError } from '../tauri/main/api/character-cards.js';
+import { getWorldNames } from '../tauri-bridge.js';
 import { prepareWorldInfoEntries } from './world-info-entry-prepare.js';
 import { getMountedCodeMirrorEditor, mountCodeMirrorEditor } from './tauri/codemirror-editor.js';
 
@@ -79,7 +80,6 @@ export const scan_state = {
 
 const WI_ENTRY_HEADER_TEMPLATE = $('#entry_edit_template .world_entry');
 const WI_ENTRY_EDIT_TEMPLATE = $('#entry_edit_template .world_entry_edit');
-// The editor keeps the same list even when Panel Runtime detaches it from document.
 const worldEntriesList = $('#world_popup_entries_list');
 /**
  * Titles stay one row tall and grow only when their text wraps.
@@ -2215,28 +2215,19 @@ export async function showWorldEditor(name) {
 }
 
 export async function updateWorldInfoList() {
-    const result = await fetch('/api/settings/get', {
-        method: 'POST',
-        headers: getRequestHeaders(),
-        body: JSON.stringify({}),
+    world_names = await getWorldNames();
+    const editorSelected = String($('#world_editor_select').find(':selected').text());
+    $('#world_info').find('option[value!=""]').remove();
+    $('#world_editor_select').find('option[value!=""]').remove();
+
+    world_names.forEach((item, i) => {
+        const globalListOption = new Option(item, i.toString());
+        globalListOption.selected = selected_world_info.includes(item);
+        const editorListOption = new Option(item, i.toString());
+        editorListOption.selected = editorSelected === item;
+        $('#world_info').append(globalListOption);
+        $('#world_editor_select').append(editorListOption);
     });
-
-    if (result.ok) {
-        const data = await result.json();
-        const editorSelected = String($('#world_editor_select').find(':selected').text());
-        world_names = data.world_names?.length ? data.world_names : [];
-        $('#world_info').find('option[value!=""]').remove();
-        $('#world_editor_select').find('option[value!=""]').remove();
-
-        world_names.forEach((item, i) => {
-            const globalListOption = new Option(item, i.toString());
-            globalListOption.selected = selected_world_info.includes(item);
-            const editorListOption = new Option(item, i.toString());
-            editorListOption.selected = editorSelected === item;
-            $('#world_info').append(globalListOption);
-            $('#world_editor_select').append(editorListOption);
-        });
-    }
 }
 
 async function hideWorldEditor() {
@@ -2549,7 +2540,6 @@ async function displayWorldEntries(name, data, navigation = navigation_option.no
                 console.log(`Could not find element for uid ${navigation}`);
                 return;
             }
-            if (!element[0].isConnected) return;
 
             const elementOffset = element.offset();
             const parentOffset = element.parent().offset();
