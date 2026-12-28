@@ -24,14 +24,20 @@ const unsubscribeCursor = controller.subscribe(() => {
     if (!activeRun && startingSessionId === undefined) cursor.clear();
 });
 let pageReady = false;
-await registerAssistantTools(api, agent.tools, dev.frontendLogs, () => pageReady, context.scrollChatSurfaceTo, (point, toolContext) => {
-    const { activeRun, startingSessionId } = controller.getSnapshot();
-    // Only the task owned by this assistant drives its cursor, including the send admission window.
-    if (activeRun?.runId === toolContext.runId
-        || (toolContext.target.kind === 'session' && startingSessionId === toolContext.target.sessionId)) {
-        cursor.move(point);
-    }
-});
+const bridgeUrl = '/tauri-bridge.js';
+const bridge = await import(bridgeUrl /* webpackIgnore: true */) as {
+    canCreateChannel: () => boolean;
+};
+if (bridge.canCreateChannel()) {
+    await registerAssistantTools(api, agent.tools, dev.frontendLogs, () => pageReady, context.scrollChatSurfaceTo, (point, toolContext) => {
+        const { activeRun, startingSessionId } = controller.getSnapshot();
+        // Only the task owned by this assistant drives its cursor, including the send admission window.
+        if (activeRun?.runId === toolContext.runId
+            || (toolContext.target.kind === 'session' && startingSessionId === toolContext.target.sessionId)) {
+            cursor.move(point);
+        }
+    });
+}
 
 export function createAssistantController() {
     return createInAppAgentController({ agent, selection: assistantSelection });

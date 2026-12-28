@@ -1,6 +1,6 @@
 import { DOMPurify, moment, sha256 } from '../lib.js';
 import { event_types, eventSource, getRequestHeaders } from '../script.js';
-import { exchangeOpenRouterCode, openExternalUrl } from '../tauri-bridge.js';
+import { exchangeOpenRouterCode, isNativeTauri, openExternalUrl } from '../tauri-bridge.js';
 import { t } from './i18n.js';
 import { chat_completion_sources } from './openai.js';
 import { callGenericPopup, Popup, POPUP_RESULT, POPUP_TYPE } from './popup.js';
@@ -501,7 +501,7 @@ async function authorizeOpenRouter() {
  * Updates the input data lists for secret keys for autocomplete functionality.
  */
 function updateInputDataLists() {
-    if (hostPlatform() === 'android') {
+    if (isNativeTauri() && hostPlatform() === 'android') {
         for (const [key, inputSelector] of Object.entries(INPUT_MAP)) {
             const inputElements = document.querySelectorAll(inputSelector);
             if (inputElements.length === 0) {

@@ -31,6 +31,7 @@
     "skills:tt-docs": "node scripts/builtin-skills/build-tt-docs.mjs",
     "web:build": "rspack build --config rspack.config.js --mode production",
     "web:dev": "rspack build --config rspack.config.js --mode development --watch",
+    "remote": "node scripts/remote-host.mjs",
     "tauri:dev": "node scripts/tauri-app.mjs --prepare-frontend dev",
     "tauri:dev:pilot": "node scripts/tauri-app.mjs --prepare-frontend dev --features devtools-pilot",
     "tauri:build": "node scripts/tauri-app.mjs --prepare-frontend build",

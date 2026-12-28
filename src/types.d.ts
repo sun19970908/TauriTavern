@@ -2,6 +2,7 @@ declare module 'droll';
 declare module '@iconfu/svg-inject';
 
 declare var __TAURITAVERN_HOST__: Readonly<import('./scripts/util/host-identity.js').HostIdentity> | undefined;
+declare var __TAURITAVERN_REMOTE__: boolean | undefined;
 
 // Global variables
 interface Window {
@@ -9,6 +10,7 @@ interface Window {
     __TAURI__?: any;
     __TAURI_RUNNING__?: boolean;
     __TAURITAVERN_HOST__?: Readonly<import('./scripts/util/host-identity.js').HostIdentity>;
+    __TAURITAVERN_REMOTE__?: boolean;
 
     __TAURITAVERN_MAIN_READY__?: Promise<void>;
     __TAURITAVERN_DEV_SW_READY__?: Promise<void>;

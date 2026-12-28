@@ -1,7 +1,7 @@
 import { hostPlatform } from './util/host-identity.js';
 import { DOMPurify, Handlebars } from '../lib.js';
 import { applyLocale } from './i18n.js';
-import { invoke } from '../tauri-bridge.js';
+import { invoke, isNativeTauri } from '../tauri-bridge.js';
 
 /**
  * @type {Map<string, function>}
@@ -90,7 +90,7 @@ async function getTemplateContent(templateId, fullPath) {
     }
 
     const extensionTemplate = parseExtensionTemplatePath(templateId);
-    if (extensionTemplate && hostPlatform() === 'android') {
+    if (extensionTemplate && isNativeTauri() && hostPlatform() === 'android') {
         return invoke('read_frontend_extension_template', extensionTemplate);
     }
 

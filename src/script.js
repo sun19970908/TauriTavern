@@ -11,7 +11,7 @@ import {
     default as libs,
     lodash,
 } from './lib.js';
-import { getClientVersion as getBridgeClientVersion, getTauriTavernSettings, invoke, updateTauriTavernSettings } from './tauri-bridge.js';
+import { getClientVersion as getBridgeClientVersion, getTauriTavernSettings, invoke, isNativeTauri, updateTauriTavernSettings } from './tauri-bridge.js';
 import { SILLYTAVERN_COMPAT_VERSION } from './compat-version.js';
 import { getPromptCacheUsage } from './scripts/util/prompt-cache-usage.js';
 import { formatGenerationTimer, updateMessageGenerationInfo } from './scripts/message-generation-info.js';
@@ -14000,7 +14000,7 @@ jQuery(async function () {
 
     //**************************CHARACTER IMPORT EXPORT*************************//
     $('#character_import_button').on('click', async function () {
-        if (hostPlatform() !== 'android') {
+        if (!isNativeTauri() || hostPlatform() !== 'android') {
             $('#character_import_file').trigger('click');
             return;
         }

@@ -1,11 +1,12 @@
 // @ts-check
 
-import { hostPlatform, isDesktopHost } from '../../../util/host-identity.js';
+import { hostPlatform, canSelectDataRoot } from '../../../util/host-identity.js';
 import {
     getChatBackupStorageStats,
     getGenerationNotificationState,
     getRuntimePaths,
     getTauriTavernSettings,
+    isNativeTauri,
 } from '../../../../tauri-bridge.js';
 import { getActiveIosPolicyCapabilities } from '../../../tauritavern/ios-policy.js';
 import { isOledBackgroundEnabled } from '../oled-background.js';
@@ -16,12 +17,12 @@ import { createDataRootState, createTauriTavernSettingsState } from './settings-
  */
 export function resolveTauriTavernSettingsCapabilities(notificationState) {
     const iosCaps = getActiveIosPolicyCapabilities();
-    const supportsDataRootSelection = isDesktopHost();
+    const supportsDataRootSelection = canSelectDataRoot();
 
     return {
         requestProxyAllowed: iosCaps?.network?.request_proxy !== false,
         lanSyncAllowed: iosCaps?.sync?.lan !== false,
-        supportsCloseToTrayOnClose: hostPlatform() === 'windows',
+        supportsCloseToTrayOnClose: isNativeTauri() && hostPlatform() === 'windows',
         supportsDataRootSelection,
         backgroundShowsProgressUi: notificationState.backgroundShowsProgressUi,
     };

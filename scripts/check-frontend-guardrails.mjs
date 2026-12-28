@@ -12,6 +12,8 @@ const OVER_MAX_WHITELIST = new Set([
 const NATIVE_GLOBAL_OWNERS = new Set([
     'src/tauri-bridge.js',
     'src/tauri/web-host/install.js',
+    // The remote host injects this module before the application ESM graph exists.
+    'src/tauri/remote-host/client.js',
     // Rust injects this classic script before the application ESM graph exists.
     'src/tauri/main/compat/android-speech-synthesis.js',
 ]);
