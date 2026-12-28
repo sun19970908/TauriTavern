@@ -8,6 +8,10 @@ function getTauri() {
     return window.__TAURI__ || null;
 }
 
+export function isNativeTauri() {
+    return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+}
+
 function isPlainObject(value) {
     if (Object.prototype.toString.call(value) !== '[object Object]') {
         return false;
@@ -74,6 +78,10 @@ export const listen = (...args) => {
     }
     return fn(...args);
 };
+
+export function canCreateChannel() {
+    return typeof getTauri()?.core?.Channel === 'function';
+}
 
 export function createChannel(onmessage) {
     const Channel = getTauri()?.core?.Channel;

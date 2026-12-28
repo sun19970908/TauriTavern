@@ -1,7 +1,7 @@
 import { installWindowLayout } from '../../scripts/util/window-layout.js';
 import { installWindowBackdrop } from '../../scripts/window-backdrop.js';
 import { installDrawerBar } from '../../scripts/drawer-bar.js';
-import { invoke } from '../../tauri-bridge.js';
+import { invoke, isNativeTauri } from '../../tauri-bridge.js';
 import { eventSource, event_types } from '../../scripts/events.js';
 import { createTauriMainContext } from './context.js';
 import { createDownloadBridge } from './download-bridge.js';
@@ -52,6 +52,7 @@ import { isEmbeddedRuntimeTakeoverDisabled } from './services/embedded-runtime/e
 import { installFrontendLogCapture, setFrontendLogBackendForwardingEnabled } from './services/dev-logging/frontend-log-capture.js';
 import { registerLifecycleFlushHandler } from './services/lifecycle/lifecycle-flush-service.js';
 import { runScheduledWebStorageCleanup } from './services/web-storage/web-storage.js';
+import { installRemoteBridge } from './services/remote-bridge/install.js';
 let bootstrapped = false;
 const HOST_ABI_VERSION = 2;
 
@@ -346,7 +347,7 @@ export function bootstrapTauriMain() {
         notifyDownloadResult: showExportSuccessToast,
         notifyDownloadError: showExportFailureToast,
         // Android WebView has no image context menu, so the bridge supplies that default action.
-        confirmImageDownload: hostPlatform() === 'android' ? confirmImageDownload : null,
+        confirmImageDownload: isNativeTauri() && hostPlatform() === 'android' ? confirmImageDownload : null,
     });
 
     interceptors.patchFetch();
@@ -381,6 +382,9 @@ export function bootstrapTauriMain() {
     };
     window.__TAURITAVERN_MAIN_READY__ = readyPromise;
     window.__TAURITAVERN__.ready = readyPromise;
+    if (isNativeTauri() && isDesktopHost()) {
+        void readyPromise.then(() => installRemoteBridge());
+    }
 
     runAfterTauriReady(() => setFrontendLogBackendForwardingEnabled(true));
     runAfterTauriReady(() => {

@@ -1,6 +1,6 @@
 # Web Host
 
-Web Host 是给浏览器嵌入方用的 TT 宿主实现，位于 `src/tauri/web-host/`。原生应用里由 Tauri 提供的那一侧，即 `window.__TAURI__` 与宿主身份 `__TAURITAVERN_HOST__`，在浏览器里由它提供。目前唯一的使用方是 [Tavern Studio](https://github.com/Darkatse/TavernStudio)，它在预览中运行 TT 前端。原生应用不加载这些文件。契约等级为 Project Contract。
+Web Host 是给浏览器嵌入方用的 TT 宿主实现，位于 `src/tauri/web-host/`。原生应用里由 Tauri 提供的那一侧，即 `window.__TAURI__` 与宿主身份 `__TAURITAVERN_HOST__`，在浏览器里由它提供。目前唯一的使用方是 [Tavern Studio](https://github.com/Darkatse/TavernStudio)，它在预览中运行 TT 前端。原生应用不加载这些文件。手机远程访问使用独立的 [Remote Host](RemoteHost.md)，不复用这里的 ST HTTP 后端模拟。契约等级为 Project Contract。
 
 ## 平时开发不用考虑它
 

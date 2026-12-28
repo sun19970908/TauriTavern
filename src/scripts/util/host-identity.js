@@ -15,3 +15,4 @@ function identity() {
 export function hostPlatform() { return identity().platform; }
 export function isMobileHost() { return identity().kind === 'mobile'; }
 export function isDesktopHost() { return identity().kind === 'desktop'; }
+export function canSelectDataRoot() { return isDesktopHost() && !globalThis.__TAURITAVERN_REMOTE__; }
