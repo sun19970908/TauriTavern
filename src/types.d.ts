@@ -2,19 +2,16 @@ declare module 'droll';
 declare module '@iconfu/svg-inject';
 
 declare var __TAURITAVERN_HOST__: Readonly<import('./scripts/util/host-identity.js').HostIdentity> | undefined;
-declare var __TAURITAVERN_REMOTE__: { baseUrl: string } | undefined;
 
 // Global variables
 interface Window {
     // Tauri globals
     __TAURI__?: any;
-    __TAURI_INTERNALS__?: any;
     __TAURI_RUNNING__?: boolean;
     __TAURITAVERN_HOST__?: Readonly<import('./scripts/util/host-identity.js').HostIdentity>;
 
     __TAURITAVERN_MAIN_READY__?: Promise<void>;
     __TAURITAVERN_DEV_SW_READY__?: Promise<void>;
-    __TAURITAVERN_REMOTE__?: { baseUrl: string };
 
     // TauriTavern host contract (public globals)
     __TAURITAVERN__?: TauriTavernHostAbi;

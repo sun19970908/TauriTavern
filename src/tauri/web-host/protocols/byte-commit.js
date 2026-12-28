@@ -1,6 +1,5 @@
 // @ts-check
 import { BYTE_HEADERS } from '../../main/kernel/byte-protocol.js';
-import { createRandomId } from '../../main/kernel/random-id.js';
 import { decodeBase64ToBytes } from '../../main/binary-utils.js';
 
 /** @param {any} body @param {{ headers: Record<string, string> }} options @returns {Uint8Array} */
@@ -27,7 +26,7 @@ export function createByteCommits() {
     return {
         /** @param {any} metadata */
         begin(metadata) {
-            const sessionId = createRandomId();
+            const sessionId = crypto.randomUUID();
             sessions.set(sessionId, { metadata: structuredClone(metadata), size: 0, chunks: [] });
             return { sessionId, maxFrameBytes };
         },

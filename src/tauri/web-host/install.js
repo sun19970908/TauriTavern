@@ -5,7 +5,7 @@ import { createReadCommands } from './commands/read.js';
 import { createChatCommands } from './commands/chat.js';
 import { createResources } from './protocols/resources.js';
 import { createSettingsCommits } from './protocols/settings-commit.js';
-import { createAsyncBackend } from './backend.js';
+import { createBackend } from './backend.js';
 import { createChatCommits } from './protocols/chat-commit.js';
 import { createWorldInfoCommits } from './protocols/world-info-commit.js';
 import { createWriteCommands } from './commands/write.js';
@@ -19,19 +19,17 @@ import { TAURI_GRACEFUL_EXIT_EVENT } from '../main/services/lifecycle/lifecycle-
  * @typedef {{ kind: 'form', entries: [string, string][] }} FormEntries
  * @typedef {{ method: string, url: string, headers: Record<string, string>, body: string | FormEntries | null }} BackendRequest
  * @typedef {{ status: number, headers: Record<string, string>, body: string | ReadableStream<Uint8Array> | null }} BackendResponse
- * @typedef {{ handle: (request: BackendRequest) => BackendResponse | Promise<BackendResponse> }} WebHostBackend
  * @typedef {{
  *   identity: import('../../scripts/util/host-identity.js').HostIdentity,
- *   backend: WebHostBackend,
+ *   backend: { handle: (request: BackendRequest) => BackendResponse },
  *   store: { load: () => Record<string, any> | null, save: (value: Record<string, any>) => void },
- *   nativeSettingsRevision?: boolean,
  * }} WebHostOptions
  * @typedef {Record<string, (args: any, options: any) => any>} CommandHandlers
  * @typedef {{ load: () => any, save: (value: any) => void }} HostStatePart
  */
 
 /** Install before init.js. Backend and store belong to the embedding Session. @param {WebHostOptions} options */
-export function installWebHost({ identity, backend, store, nativeSettingsRevision = false }) {
+export function installWebHost({ identity, backend, store }) {
     Object.defineProperty(window, '__TAURITAVERN_HOST__', { value: Object.freeze({ ...identity }) });
     const fetchResource = window.fetch.bind(window);
     /** @type {Promise<any> | undefined} */
@@ -49,14 +47,14 @@ export function installWebHost({ identity, backend, store, nativeSettingsRevisio
         save: value => store.save({ ...store.load(), [name]: value }),
     });
     const settings = createSettings(part('settings'), async () => (await loadDefaults()).settings);
-    const st = createAsyncBackend(backend);
+    const st = createBackend(backend);
     const resources = createResources();
     /** @type {CommandHandlers} */
     const commands = {
         ...createReadCommands(st),
         ...createChatCommands(st, resources),
         ...resources.commands,
-        ...createSettingsCommits(st, { nativeSettingsRevision }),
+        ...createSettingsCommits(st),
         ...createChatCommits(st),
         ...createWorldInfoCommits(st),
         ...createWriteCommands(st),
