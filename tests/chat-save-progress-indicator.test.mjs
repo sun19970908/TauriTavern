@@ -4,9 +4,12 @@ import test from 'node:test';
 import {
     createSaveProgressIndicator,
     createSaveStatusPill,
+    SAVE_PROGRESS_EVENT,
     SAVE_PROGRESS_MIN_VISIBLE_MS,
     SAVE_PROGRESS_SETTLE_MS,
+    SAVE_PROGRESS_TEXT,
 } from '../src/scripts/tauri/save-progress-indicator.js';
+import { SAVE_ACTIVITY_EVENT } from '../src/scripts/tauri/save-activity.js';
 
 function fakePill() {
     const state = { text: null, shows: 0, hides: 0 };
@@ -46,7 +49,8 @@ function fakeTarget() {
     return {
         addEventListener: (name, fn) => listeners.set(name, fn),
         removeEventListener: name => listeners.delete(name),
-        emit: detail => listeners.get('tt-chat-commit')?.({ detail }),
+        emit: detail => listeners.get(SAVE_PROGRESS_EVENT)?.({ detail }),
+        emitActivity: detail => listeners.get(SAVE_ACTIVITY_EVENT)?.({ detail }),
         size: () => listeners.size,
     };
 }
@@ -75,6 +79,44 @@ test('each commit kind renders its short label with the current percent', () => 
 
     target.emit({ pending: 1, primary: { kind: 'metadataExtension', percent: 40 } });
     assert.equal(pill.state.text, 'savemeta 40%');
+});
+
+test('generic save activity shows 数据保存中 and chat progress covers it', () => {
+    const { pill, clock, target } = setup();
+
+    target.emitActivity({ pending: 1 });
+    assert.equal(pill.state.text, SAVE_PROGRESS_TEXT);
+    assert.equal(pill.state.text, '数据保存中');
+
+    target.emit({ pending: 1, primary: { kind: 'payload', percent: 53 } });
+    assert.equal(pill.state.text, 'savechat 53%');
+
+    target.emit({ pending: 1, primary: { kind: 'metadata', percent: 100 } });
+    assert.equal(pill.state.text, 'savemeta 100%');
+
+    target.emit({ pending: 0, primary: null });
+    assert.equal(pill.state.text, SAVE_PROGRESS_TEXT, 'the generic hint remains underneath');
+
+    target.emitActivity({ pending: 0 });
+    clock.advance(SAVE_PROGRESS_SETTLE_MS);
+    assert.equal(pill.state.text, SAVE_PROGRESS_TEXT);
+
+    clock.advance(SAVE_PROGRESS_MIN_VISIBLE_MS);
+    assert.equal(pill.state.hides, 1);
+});
+
+test('generic save activity does not replace an active chat progress label', () => {
+    const { pill, target } = setup();
+
+    target.emit({ pending: 1, primary: { kind: 'payload', percent: 40 } });
+    target.emitActivity({ pending: 1 });
+    assert.equal(pill.state.text, 'savechat 40%');
+
+    target.emitActivity({ pending: 0 });
+    assert.equal(pill.state.text, 'savechat 40%');
+
+    target.emit({ pending: 1, primary: { kind: 'payload', percent: 80 } });
+    assert.equal(pill.state.text, 'savechat 80%');
 });
 
 test('the pill outlives the queue by the settle delay and a minimum visible time', () => {

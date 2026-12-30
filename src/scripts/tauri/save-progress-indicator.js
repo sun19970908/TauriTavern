@@ -1,7 +1,12 @@
 // @ts-check
 
+import { SAVE_ACTIVITY_EVENT } from './save-activity.js';
+
 /**
- * Renders chat-write progress in the startup status pill (bottom-left) as `savechat 53%`.
+ * Renders save activity in the startup status pill (bottom-left).
+ *
+ * Generic host writes show `数据保存中`; while a chat write is active, its richer
+ * `savechat 53%` / `savemeta 100%` text sits on top of that generic state.
  *
  * That pill is the right surface for this: startup removes it at APP_READY, so it is free afterwards,
  * and it belongs to no one else — the composer placeholder is shared with reply stages and any
@@ -17,6 +22,7 @@
  */
 
 export const SAVE_PROGRESS_EVENT = 'tt-chat-commit';
+export const SAVE_PROGRESS_TEXT = '数据保存中';
 
 /** A single-frame metadata write finishes in milliseconds; without a floor the line only flashes. */
 export const SAVE_PROGRESS_MIN_VISIBLE_MS = 400;
@@ -108,6 +114,9 @@ export function createSaveProgressIndicator({
 }) {
     let active = false;
     let shownAt = 0;
+    let savePending = 0;
+    /** @type {{ kind?: unknown, percent?: unknown } | null} */
+    let chatProgress = null;
     /** @type {any} */
     let settleTimer = null;
 
@@ -118,14 +127,31 @@ export function createSaveProgressIndicator({
     }
 
     /** @param {{ kind?: unknown, percent?: unknown }} primary */
-    function present(primary) {
-        if (!active) {
-            active = true;
-            shownAt = now();
-        }
+    function formatProgress(primary) {
         const kind = typeof primary.kind === 'string' ? primary.kind : '';
         const percent = Number.isFinite(primary.percent) ? Math.round(Number(primary.percent)) : 0;
-        pill.show(`${SHORT_LABELS[kind] ?? 'save'} ${percent}%`);
+        return `${SHORT_LABELS[kind] ?? 'save'} ${percent}%`;
+    }
+
+    function currentText() {
+        if (chatProgress) return formatProgress(chatProgress);
+        return savePending > 0 ? SAVE_PROGRESS_TEXT : null;
+    }
+
+    function render() {
+        const text = currentText();
+        if (text !== null) {
+            cancelSettle();
+            if (!active) {
+                active = true;
+                shownAt = now();
+            }
+            pill.show(text);
+            return;
+        }
+        if (!active) return;
+        cancelSettle();
+        settleTimer = schedule(hide, SAVE_PROGRESS_SETTLE_MS);
     }
 
     function hide() {
@@ -142,22 +168,24 @@ export function createSaveProgressIndicator({
 
     /** @param {Event} event */
     function onCommit(event) {
-        const primary = /** @type {CustomEvent} */ (event).detail?.primary ?? null;
-        if (primary) {
-            cancelSettle();
-            present(primary);
-            return;
-        }
-        if (!active) return;
-        cancelSettle();
-        settleTimer = schedule(hide, SAVE_PROGRESS_SETTLE_MS);
+        chatProgress = /** @type {CustomEvent} */ (event).detail?.primary ?? null;
+        render();
+    }
+
+    /** @param {Event} event */
+    function onSaveActivity(event) {
+        const pending = Number(/** @type {CustomEvent} */ (event).detail?.pending ?? 0);
+        savePending = pending > 0 ? pending : 0;
+        render();
     }
 
     target.addEventListener(SAVE_PROGRESS_EVENT, onCommit);
+    target.addEventListener(SAVE_ACTIVITY_EVENT, onSaveActivity);
 
     return {
         dispose() {
             target.removeEventListener(SAVE_PROGRESS_EVENT, onCommit);
+            target.removeEventListener(SAVE_ACTIVITY_EVENT, onSaveActivity);
             cancelSettle();
             active = false;
             pill.hide();
