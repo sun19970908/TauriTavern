@@ -396,6 +396,10 @@ export function bootstrapTauriMain() {
     runAfterTauriReady(() => import('../../scripts/tauri/setting/setting-panel.js')
         .then(({ installTauriTavernSettingsPanel }) => installTauriTavernSettingsPanel())
         .catch((error) => { console.warn('TauriTavern: Failed to load settings panels:', error); }));
+    // Decoration only: the indicator reads no application state, so it can mount before APP_READY.
+    runAfterTauriReady(() => import('../../scripts/tauri/save-status-indicator.js')
+        .then(({ installSaveStatusIndicator }) => installSaveStatusIndicator())
+        .catch((error) => { console.warn('TauriTavern: Failed to install the save status indicator:', error); }));
     eventSource.once(event_types.APP_READY, restoreAgentAssemblyBridges);
     eventSource.once(event_types.APP_READY, () => {
         void import('../../scripts/tauri/setting/web-storage.js')

@@ -1,5 +1,7 @@
 // Core Tauri bridge for frontend modules.
 
+import { trackSaveInvoke } from './scripts/tauri/save-activity.js';
+
 function getTauri() {
     if (typeof window === 'undefined') {
         return null;
@@ -46,11 +48,11 @@ export const invoke = (...args) => {
         throw new Error('Tauri invoke is unavailable');
     }
 
-    if (args.length === 2 && isPlainObject(args[1])) {
-        return fn(args[0], withTauriArgumentAliases(args[1]));
-    }
+    const result = args.length === 2 && isPlainObject(args[1])
+        ? fn(args[0], withTauriArgumentAliases(args[1]))
+        : fn(...args);
 
-    return fn(...args);
+    return trackSaveInvoke(args[0], result);
 };
 
 function getHostSafeInvoke() {
