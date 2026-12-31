@@ -64,7 +64,6 @@ pub(super) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     let host_resource_service = super::resources::install_runtime_resources(app, &runtime_paths);
     let _main_window = super::window::create_main_window(app, host_resource_service)?;
 
-    #[cfg(desktop)]
     super::remote_host::start(app);
 
     #[cfg(all(desktop, not(windows)))]

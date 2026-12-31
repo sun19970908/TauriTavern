@@ -8,7 +8,6 @@
 mod environment;
 mod observability;
 mod plugins;
-#[cfg(desktop)]
 mod remote_host;
 mod resources;
 mod runtime_paths;
