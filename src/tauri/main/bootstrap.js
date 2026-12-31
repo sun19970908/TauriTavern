@@ -382,7 +382,7 @@ export function bootstrapTauriMain() {
     };
     window.__TAURITAVERN_MAIN_READY__ = readyPromise;
     window.__TAURITAVERN__.ready = readyPromise;
-    if (isNativeTauri() && isDesktopHost()) {
+    if (isNativeTauri()) {
         void readyPromise.then(() => installRemoteBridge());
     }
 

@@ -491,7 +491,25 @@ fn host_identity_for_user_agent(user_agent: &str) -> HostIdentity {
             kind: HostKind::Mobile,
         };
     }
-    crate::platform::identity::HOST_IDENTITY
+    let host_platform = crate::platform::identity::HOST_IDENTITY.platform;
+    let platform = if user_agent.contains("windows") {
+        HostPlatform::Windows
+    } else if user_agent.contains("macintosh") || user_agent.contains("mac os x") {
+        HostPlatform::Macos
+    } else if user_agent.contains("linux") || user_agent.contains("x11") {
+        HostPlatform::Linux
+    } else if matches!(
+        host_platform,
+        HostPlatform::Windows | HostPlatform::Macos | HostPlatform::Linux
+    ) {
+        host_platform
+    } else {
+        HostPlatform::Windows
+    };
+    HostIdentity {
+        platform,
+        kind: HostKind::Desktop,
+    }
 }
 
 fn inject_remote_client(html: &str, identity: HostIdentity) -> String {
@@ -819,5 +837,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn identifies_remote_browser_as_browser_platform() {
+        assert_eq!(
+            host_identity_for_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"),
+            HostIdentity {
+                platform: HostPlatform::Windows,
+                kind: HostKind::Desktop,
+            }
+        );
+        assert_eq!(
+            host_identity_for_user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)"),
+            HostIdentity {
+                platform: HostPlatform::Macos,
+                kind: HostKind::Desktop,
+            }
+        );
+        assert_eq!(
+            host_identity_for_user_agent("Mozilla/5.0 (X11; Linux x86_64)"),
+            HostIdentity {
+                platform: HostPlatform::Linux,
+                kind: HostKind::Desktop,
+            }
+        );
+        assert_eq!(
+            host_identity_for_user_agent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"),
+            HostIdentity {
+                platform: HostPlatform::Ios,
+                kind: HostKind::Mobile,
+            }
+        );
     }
 }
