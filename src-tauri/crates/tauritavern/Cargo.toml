@@ -54,6 +54,7 @@ bytes = "1"
 base64 = "0.23"
 uuid = { workspace = true }
 async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 url = { workspace = true }
 percent-encoding = "2"
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
