@@ -49,7 +49,7 @@ import {
 } from './http-utils.js';
 import { registerRoutes } from './routes/index.js';
 import { isEmbeddedRuntimeTakeoverDisabled } from './services/embedded-runtime/embedded-runtime-profile-state.js';
-import { installFrontendLogCapture, setFrontendLogBackendForwardingEnabled } from './services/dev-logging/frontend-log-capture.js';
+import { captureIframeLogs, installFrontendLogCapture, setFrontendLogBackendForwardingEnabled } from './services/dev-logging/frontend-log-capture.js';
 import { registerLifecycleFlushHandler } from './services/lifecycle/lifecycle-flush-service.js';
 import { runScheduledWebStorageCleanup } from './services/web-storage/web-storage.js';
 import { installRemoteBridge } from './services/remote-bridge/install.js';
@@ -169,6 +169,7 @@ function installSameOriginWindowPatches(interceptors, downloadBridge, { runtimeC
         trackedIframes.add(iframeElement);
 
         const patchFromIframe = () => {
+            captureIframeLogs(iframeElement);
             try {
                 patchWindow(iframeElement.contentWindow);
             } catch {
@@ -233,8 +234,6 @@ function installSameOriginWindowPatches(interceptors, downloadBridge, { runtimeC
             return openedWindow;
         };
     }
-
-    window.addEventListener('beforeunload', () => observer.disconnect(), { once: true });
 }
 
 export function bootstrapTauriMain() {
@@ -335,8 +334,9 @@ export function bootstrapTauriMain() {
         }
     };
 
+    const originalFetch = window.fetch.bind(window);
     const interceptors = createInterceptors({
-        originalFetch: window.fetch.bind(window),
+        originalFetch,
         canHandleRequest,
         toUrl,
         routeRequest,
@@ -344,6 +344,7 @@ export function bootstrapTauriMain() {
     const downloadBridge = createDownloadBridge({
         deliverBlob,
         deliverRemoteFile,
+        originalFetch,
         notifyDownloadResult: showExportSuccessToast,
         notifyDownloadError: showExportFailureToast,
         // Android WebView has no image context menu, so the bridge supplies that default action.
